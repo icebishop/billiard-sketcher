@@ -370,3 +370,119 @@ h1, h2, h3, h4, h5 { font-family: var(--font-head); }
 ::-webkit-scrollbar-track  { background: transparent; }
 ::-webkit-scrollbar-thumb  { background: rgba(255,255,255,0.14); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.28); }
+
+/* ═══════════════════════════════════════════════════════════
+   APP LAYOUT (desktop defaults)
+═══════════════════════════════════════════════════════════ */
+.app-main {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.app-canvas-area {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-sidebar {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px 16px 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: rgba(8, 13, 24, 0.6);
+}
+
+/* TableCanvas container. TableCanvas reads this padding to size the table. */
+.table-canvas {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: 100%;
+  padding: 12px 24px 16px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  max-width: 100%;
+  padding: 0 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #64748b;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   RESPONSIVE
+═══════════════════════════════════════════════════════════ */
+
+/* Portrait tablets and phones: table on top at full width, panels below.
+   The whole workspace scrolls, so the table keeps its size while editing panels. */
+@media (max-width: 900px) and (orientation: portrait) {
+  .app-main {
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .app-canvas-area {
+    flex: 0 0 auto;
+    /* table height (width / 1.80226) + container padding, gap and up to two hint lines */
+    height: calc((100vw - 56px) / 1.80226 + 80px);
+    max-height: 65dvh;
+  }
+  .app-sidebar {
+    width: 100%;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 12px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+  /* Panels set an inline side margin for the desktop sidebar; the grid gap replaces it. */
+  .app-sidebar > * { margin: 0 !important; }
+}
+
+/* Phones */
+@media (max-width: 600px) {
+  .app-header-badge,
+  .app-header-subtitle { display: none; }
+  .app-footer { display: none !important; }
+  .table-canvas { padding: 8px 12px 12px; gap: 6px; }
+  .app-canvas-area { height: calc((100vw - 32px) / 1.80226 + 70px); }
+  .canvas-hint { font-size: 11px; }
+}
+
+/* Phones held sideways: keep the sidebar beside the table, but give the table more room. */
+@media (max-height: 520px) and (orientation: landscape) {
+  :root { --header-h: 44px; }
+  .app-header-badge,
+  .app-header-subtitle,
+  .canvas-hint { display: none; }
+  .app-footer { display: none !important; }
+  .app-sidebar { width: 236px; padding: 8px 8px 12px 0; }
+  .table-canvas { padding: 6px 12px 8px; gap: 0; }
+}

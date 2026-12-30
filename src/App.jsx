@@ -162,7 +162,10 @@ export default function App() {
   };
 
   /* ── Strike & Spin (Toma y Efecto) state ── */
-  const [strikeMode, setStrikeMode] = useState(true);
+  // The widget is 260px wide, so on phones it would cover most of the table: start it closed there.
+  const [strikeMode, setStrikeMode] = useState(
+    () => !(typeof window !== 'undefined' && window.matchMedia?.('(max-width: 600px)').matches),
+  );
   const [spin, setSpin] = useState({ x: 0, y: 0 }); // english / efecto, -1..1
   const [strike, setStrike] = useState(-0.5);          // yellow A offset: -1 left .. 0 center .. +1 right
 
@@ -230,7 +233,7 @@ export default function App() {
             >
               Billiard Sketcher
             </h1>
-            <p style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1 }}>
+            <p className="app-header-subtitle" style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1 }}>
               3-Cushion Billiard Sketcher
             </p>
           </div>
@@ -238,6 +241,7 @@ export default function App() {
 
         {/* Badge */}
         <span
+          className="app-header-badge"
           style={{
             fontSize: 11,
             padding: '3px 10px',
@@ -287,27 +291,9 @@ export default function App() {
       {/* ══════════════════════════════════════════════
           MAIN WORKSPACE
       ══════════════════════════════════════════════ */}
-      <main
-        style={{
-          flex: 1,
-          display: 'flex',
-          overflow: 'hidden',
-          minHeight: 0,
-        }}
-      >
+      <main className="app-main">
         {/* ── Canvas Area ── */}
-        <div
-          style={{
-            position: 'relative',
-            flex: 1,
-            display: 'flex',
-            alignItems: 'stretch',
-            justifyContent: 'center',
-            overflow: 'hidden',
-            minWidth: 0,
-            minHeight: 0,
-          }}
-        >
+        <div className="app-canvas-area">
           <TableCanvas
             activeTool={activeTool}
             clothColor={clothColor}
@@ -348,19 +334,7 @@ export default function App() {
         </div>
 
         {/* ── Right Sidebar ── */}
-        <aside
-          style={{
-            width: 268,
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-            padding: '12px 10px 16px 0',
-            overflowY: 'auto',
-            borderLeft: '1px solid var(--border)',
-            background: 'rgba(8,13,24,0.6)',
-          }}
-        >
+        <aside className="app-sidebar">
           {/* ── 1. Cloth Color & Options ── */}
           <div
             className="glass-panel"
@@ -563,6 +537,7 @@ export default function App() {
           FOOTER
       ══════════════════════════════════════════════ */}
       <footer
+        className="app-footer"
         style={{
           borderTop: '1px solid var(--border)',
           padding: '9px 20px',

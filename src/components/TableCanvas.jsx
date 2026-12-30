@@ -127,6 +127,7 @@ export default function TableCanvas({
 
   // ── Canvas size — fills available space keeping 2:1 aspect ratio ──
   const containerRef = useRef(null);
+  const hintRef = useRef(null);
   const [dimensions, setDimensions] = useState({ width: 900, height: 499 });
 
   useEffect(() => {
@@ -134,8 +135,15 @@ export default function TableCanvas({
     if (!container) return;
 
     const compute = () => {
-      const availW = container.clientWidth  - 56; // horizontal padding (48px) + border/clearance
-      const availH = container.clientHeight - 58; // vertical padding (28px) + gap + hint bar
+      // Padding comes from CSS (.table-canvas), so it can shrink on small screens. The hint bar
+      // may wrap to two lines on phones, so its real height is measured instead of assumed.
+      const cs = getComputedStyle(container);
+      const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      const gap = parseFloat(cs.rowGap) || 0;
+      const hintH = hintRef.current?.offsetHeight ?? 18;
+      const availW = container.clientWidth  - padX - 8;          // + border/clearance
+      const availH = container.clientHeight - padY - gap - hintH - 4;
       if (availW <= 0 || availH <= 0) return;
       // Real 3-cushion table aspect ratio (3.19m x 1.77m total outer dimensions)
       const TABLE_RATIO = 3190 / 1770; // ~1.80226
@@ -1419,22 +1427,7 @@ export default function TableCanvas({
     hintText = 'Línea seleccionada — arrastra los vértices (●) para moverlos individualmente.';
 
   return (
-    <div
-      ref={containerRef}
-      style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'flex-start',
-        width: '100%',
-        height: '100%',
-        padding: '12px 24px 16px',
-        gap: 8,
-        minWidth: 0,
-        minHeight: 0,
-      }}
-    >
+    <div ref={containerRef} className="table-canvas">
       <div
         style={{
           position: 'relative',
@@ -1469,7 +1462,7 @@ export default function TableCanvas({
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: dimensions.width, maxWidth: '100%', padding: '0 4px', fontSize: 11.5, color: '#64748b' }}>
+      <div ref={hintRef} className="canvas-hint" style={{ width: dimensions.width }}>
         <span>💡 {hintText}</span>
         <span>
           Herramienta: <strong style={{ color: '#38bdf8', textTransform: 'uppercase' }}>{activeTool}</strong>
