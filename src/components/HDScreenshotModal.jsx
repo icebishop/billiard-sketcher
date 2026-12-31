@@ -22,6 +22,7 @@ export default function HDScreenshotModal({
   isOpen,
   onClose,
   getDiagramData,
+  widgetBalls,
 }) {
   const [selectedPreset, setSelectedPreset] = useState('1080p');
   const [customScale, setCustomScale]         = useState(2);
@@ -79,8 +80,9 @@ export default function HDScreenshotModal({
       showWatermark,
       watermarkText,
       showStrikeWidget,
+      widgetBalls,
     });
-  }, [isOpen, getDiagramData, selectedPreset, isCustomMode, customScale, showHeader, titleText, subtitleText, showWatermark, watermarkText, showStrikeWidget]);
+  }, [isOpen, getDiagramData, selectedPreset, isCustomMode, customScale, showHeader, titleText, subtitleText, showWatermark, watermarkText, showStrikeWidget, widgetBalls]);
 
   if (!isOpen) return null;
 
@@ -105,6 +107,7 @@ export default function HDScreenshotModal({
           showWatermark,
           watermarkText,
           showStrikeWidget,
+          widgetBalls,
           resolutionLabel: isCustomMode ? `${customScale}x` : preset.id,
         });
         showToast('¡Diagrama SVG descargado con éxito!');
@@ -119,6 +122,7 @@ export default function HDScreenshotModal({
           showWatermark,
           watermarkText,
           showStrikeWidget,
+          widgetBalls,
           resolutionLabel: isCustomMode ? `${customScale}x` : preset.id,
         });
         showToast('¡Captura HD descargada con éxito!');
@@ -145,6 +149,7 @@ export default function HDScreenshotModal({
         showWatermark,
         watermarkText,
         showStrikeWidget,
+        widgetBalls,
       });
       if (success) {
         setCopySuccess(true);

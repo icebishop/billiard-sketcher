@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { MESSAGES } from '../simulation/messages.js';
+import { PLAYBACK_SPEEDS } from '../simulation/playback.js';
 import { Film, Play, Square, Save, Trash2, Clock, Loader2, Camera, Type, Image, Sparkles } from 'lucide-react';
 
 /* ═══════════════════════════════════════════════════════════════
@@ -20,12 +22,21 @@ export default function MoviePanel({
   onMovieShowWatermarkChange = () => {},
   movieWatermarkText = 'Billiard Sketcher • 3-Bandas HD',
   onMovieWatermarkTextChange = () => {},
+  hasSimulationResult = false,
+  includeSimulation = false,
+  onIncludeSimulationChange = () => {},
+  simulationSpeed = 1,
+  onSimulationSpeedChange = () => {},
+  progress = null,
+  errorText = null,
 }) {
   const [playing, setPlaying]         = useState(false);
   const [currentIdx, setCurrentIdx]   = useState(null);
   const [showSettings, setShowSettings] = useState(true);
   const timerRef = useRef(null);
 
+  const withSim = hasSimulationResult && includeSimulation;
+  const canSave = (frames.length > 0 || withSim) && !isSaving;
   const totalSeconds = frames.reduce((sum, f) => sum + (Number(f.seconds) || 0), 0);
 
   // ── Playback engine ──
@@ -200,6 +211,48 @@ export default function MoviePanel({
         )}
       </div>
 
+      {/* ── Simulation in the movie (only when a result exists) ── */}
+      {hasSimulationResult && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={includeSimulation}
+              onChange={(e) => onIncludeSimulationChange(e.target.checked)}
+              disabled={isSaving}
+              style={{ accentColor: 'var(--amber)', cursor: 'pointer' }}
+            />
+            {MESSAGES.includeSimulation}
+          </label>
+          {includeSimulation && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: 'var(--text-muted)' }}>
+              {MESSAGES.playbackSpeedLabel}
+              <select
+                value={simulationSpeed}
+                onChange={(e) => onSimulationSpeedChange(Number(e.target.value))}
+                disabled={isSaving}
+                style={{
+                  background: 'rgba(15, 23, 42, 0.8)', border: '1px solid var(--border)',
+                  borderRadius: 5, padding: '3px 6px', color: 'var(--text)', fontSize: 11,
+                }}
+              >
+                {PLAYBACK_SPEEDS.map(v => <option key={v} value={v}>{v}x</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {isSaving && progress && progress.total > 0 && (
+        <progress
+          value={progress.done}
+          max={progress.total}
+          aria-label="Progreso de la exportación"
+          style={{ width: '100%', height: 8 }}
+        />
+      )}
+      {errorText && (
+        <p role="alert" style={{ fontSize: 11, color: '#f87171', margin: 0 }}>{errorText}</p>
+      )}
       {/* ── Playback preview ── */}
       {currentIdx !== null && frames[currentIdx] && (
         <div
@@ -317,12 +370,12 @@ export default function MoviePanel({
 
         <button
           onClick={onSaveMovie}
-          disabled={frames.length === 0 || isSaving}
+          disabled={!canSave}
           className="btn-primary"
           style={{
             flex: 1, justifyContent: 'center', padding: '7px 10px', fontSize: 12,
-            opacity: (frames.length === 0 || isSaving) ? 0.45 : 1,
-            cursor: (frames.length === 0 || isSaving) ? 'not-allowed' : 'pointer',
+            opacity: !canSave ? 0.45 : 1,
+            cursor: !canSave ? 'not-allowed' : 'pointer',
           }}
           title="Guardar la película como archivo de vídeo"
         >

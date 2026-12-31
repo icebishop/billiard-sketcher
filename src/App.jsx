@@ -1,13 +1,18 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import TableCanvas from './components/TableCanvas';
 import Toolbar from './components/Toolbar';
 import MoviePanel from './components/MoviePanel';
+import SimulationPanel from './components/SimulationPanel';
+import { useSimulation } from './simulation/useSimulation';
+import { MESSAGES } from './simulation/messages';
+import { withSimulation } from './simulation/serialize';
 import StrikePanel from './components/StrikePanel';
 import PointPanel from './components/PointPanel';
 import TextPanel from './components/TextPanel';
+import { widgetBalls as computeWidgetBalls } from './simulation/widgetBalls';
 import HDScreenshotModal from './components/HDScreenshotModal';
 import HelpModal from './components/HelpModal';
-import { exportMovieWebM } from './utils/movieExport';
+import { exportMovieWebM, exportSimulationVideo } from './utils/movieExport';
 import { Palette, Layers, Compass, MoreHorizontal, Target } from 'lucide-react';
 
 export default function App() {
@@ -46,9 +51,11 @@ export default function App() {
     isDrawingLine: false,
     selectedLineId: null,
     finishLine: null,
+    addLine: null,
     dropSelectedLine: null,
     updateSelectedLine: null,
     selectedLine: null,
+    lines: [],
   });
 
   const exportHandlerRef = useRef(null);
@@ -61,8 +68,9 @@ export default function App() {
 
   const handleSaveJSON = () => {
     const fn = jsonHandlerRef.current?.();
-    const data = fn?.getDiagramData();
-    if (!data) return;
+    const diagram = fn?.getDiagramData();
+    if (!diagram) return;
+    const data = withSimulation(diagram, simulation.toSection());
     const jsonStr = JSON.stringify(data, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -88,6 +96,16 @@ export default function App() {
           const data = JSON.parse(event.target.result);
           const fn = jsonHandlerRef.current?.();
           fn?.loadDiagramData(data);
+          if (data && data.simulation !== undefined) {
+            // Apply the saved strike and spin after the diagram ones, then re-run the simulation.
+            simulation.restore(data.simulation, data.balls).then((saved) => {
+              if (!saved) return;
+              setStrike(saved.strike);
+              setSpin(saved.spin);
+            }).catch((err) => console.error('Error restaurando la simulación:', err));
+          } else {
+            simulation.clear();
+          }
         } catch (err) {
           alert('Error al leer el archivo JSON: ' + err.message);
         }
@@ -148,19 +166,74 @@ export default function App() {
   };
 
   const [isSavingMovie, setIsSavingMovie] = useState(false);
-
-  const handleSaveMovie = async () => {
-    if (frames.length === 0 || isSavingMovie) return;
-    setIsSavingMovie(true);
+  const [movieIncludeSim, setMovieIncludeSim] = useState(false);
+  const [movieSimSpeed, setMovieSimSpeed] = useState(1);
+  const [movieProgress, setMovieProgress] = useState(null); // { done, total } | null
+  const [movieError, setMovieError] = useState(null);
+  /** Builds the `kind: 'simulation'` movie item that replays `result` at `speed`. */
+  const buildSimulationItem = (result, speed) => {
+    const hdCanvas = document.createElement('canvas');
+    const opts = {
+      showHeader: movieShowHeader,
+      titleText: movieTitleText,
+      showWatermark: movieShowWatermark,
+      watermarkText: movieWatermarkText,
+      canvas: hdCanvas,
+    };
+    return {
+      kind: 'simulation',
+      duration: result.duration,
+      speed,
+      width: 1920,
+      height: 1066,
+      drawFrame: (time) => {
+        const capture = captureHandlerRef.current?.();
+        if (!capture) throw new Error('capture handler not ready');
+        capture({ ...opts, simulation: { result, time, stale: false } });
+        return hdCanvas;
+      },
+    };
+  };
+  const [simExport, setSimExport] = useState({ running: false, done: 0, total: 0, message: null });
+  const handleSaveSimulationVideo = async () => {
+    const simResult = simulation.result;
+    if (!simResult || simulation.stale || simExport.running) return;
+    setSimExport({ running: true, done: 0, total: 0, message: null });
     try {
-      await exportMovieWebM(frames);
+      const speed = simulation.playbackStore.getState().speed;
+      const { format } = await exportSimulationVideo(buildSimulationItem(simResult, speed), {
+        onProgress: (done, total) => setSimExport({ running: true, done, total, message: null }),
+      });
+      setSimExport({ running: false, done: 0, total: 0, message: format === 'webm' ? MESSAGES.saveVideoWebmNotice : null });
     } catch (err) {
-      console.error('Error exportando película:', err);
-    } finally {
-      setIsSavingMovie(false);
+      console.error('Error exportando simulación:', err);
+      setSimExport({ running: false, done: 0, total: 0, message: MESSAGES.saveVideoError });
     }
   };
-
+  const handleSaveMovie = async () => {
+    const simResult = simulation.result ?? null;
+    const withSim = movieIncludeSim && !!simResult;
+    if ((frames.length === 0 && !withSim) || isSavingMovie) return;
+    setIsSavingMovie(true);
+    setMovieError(null);
+    setMovieProgress(null);
+    try {
+      let items = frames;
+      if (withSim) {
+        items = [
+          ...frames,
+          buildSimulationItem(simResult, movieSimSpeed),
+        ];
+      }
+      await exportMovieWebM(items, { onProgress: (done, total) => setMovieProgress({ done, total }) });
+    } catch (err) {
+      console.error('Error exportando película:', err);
+      setMovieError(MESSAGES.movieError);
+    } finally {
+      setIsSavingMovie(false);
+      setMovieProgress(null);
+    }
+  };
   /* ── Strike & Spin (Toma y Efecto) state ── */
   // The widget is 260px wide, so on phones it would cover most of the table: start it closed there.
   const [strikeMode, setStrikeMode] = useState(
@@ -168,6 +241,28 @@ export default function App() {
   );
   const [spin, setSpin] = useState({ x: 0, y: 0 }); // english / efecto, -1..1
   const [strike, setStrike] = useState(-0.5);          // yellow A offset: -1 left .. 0 center .. +1 right
+
+  /* ── Simulation: balls mirror from the canvas + hook ── */
+  const [balls, setBalls] = useState(null);
+  const simulation = useSimulation({ balls, strike, spin, onContactFromLine: setStrike });
+  const selectedLinePoints = lineState.selectedLine?.points ?? null;
+  const { setSelectedLine, setLines: setSimLines } = simulation;
+  useEffect(() => { setSelectedLine(selectedLinePoints); }, [setSelectedLine, selectedLinePoints]);
+  const diagramLines = lineState.lines;
+  useEffect(() => { setSimLines(diagramLines ?? []); }, [setSimLines, diagramLines]);
+  // Toma/Efecto widget balls follow the chosen line target (Requirement 15).
+  const { cueBall: simCueBall, useLine: simUseLine, lineUsable: simLineUsable, lineTarget: simLineTarget } = simulation;
+  const widgetBalls = useMemo(() => computeWidgetBalls({
+    cueBall: simCueBall,
+    useLine: simUseLine,
+    lineTarget: simLineTarget,
+    lineUsable: simLineUsable,
+  }), [simCueBall, simUseLine, simLineUsable, simLineTarget]);
+  const simulationView = {
+    result: simulation.result,
+    stale: simulation.stale,
+    store: simulation.playbackStore,
+  };
 
   const clothOptions = [
     { name: 'Verde', hex: '#0d5c3a' },
@@ -330,6 +425,9 @@ export default function App() {
             onRegisterCaptureHandler={handleRegisterCaptureHandler}
             onRegisterJsonHandler={handleRegisterJsonHandler}
             onLineStateChange={setLineState}
+            onBallsChange={setBalls}
+            simulation={simulationView}
+            widgetBalls={widgetBalls}
           />
         </div>
 
@@ -529,6 +627,21 @@ export default function App() {
             onMovieShowWatermarkChange={setMovieShowWatermark}
             movieWatermarkText={movieWatermarkText}
             onMovieWatermarkTextChange={setMovieWatermarkText}
+            hasSimulationResult={!!simulation.result}
+            includeSimulation={movieIncludeSim}
+            onIncludeSimulationChange={setMovieIncludeSim}
+            simulationSpeed={movieSimSpeed}
+            onSimulationSpeedChange={setMovieSimSpeed}
+            progress={movieProgress}
+            errorText={movieError}
+          />
+
+          {/* ── 5. Simulation ── */}
+          <SimulationPanel
+            simulation={simulation}
+            addLine={lineState.addLine}
+            exportState={simExport}
+            onSaveVideo={handleSaveSimulationVideo}
           />
         </aside>
       </main>
@@ -567,6 +680,7 @@ export default function App() {
         isOpen={isHDModalOpen}
         onClose={() => setIsHDModalOpen(false)}
         getDiagramData={() => jsonHandlerRef.current?.()?.getDiagramData()}
+        widgetBalls={widgetBalls}
       />
 
       {/* Quick Guide Help Modal */}

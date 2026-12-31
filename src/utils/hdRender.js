@@ -3,12 +3,17 @@
    Renders billiard diagram models to an offscreen canvas at any
    target resolution (1080p Full HD, 2K, 4K, 8K, custom scales).
 ═══════════════════════════════════════════════════════════════ */
+import { drawSimulationOverlay } from '../simulation/drawOverlay.js';
+import { BALL_STYLE } from '../simulation/widgetBalls.js';
+
+const DEFAULT_WIDGET_BALLS = { object: 'yellow', reference: 'white' };
 
 function drawRoundedRect(ctx, x, y, w, h, r = 0) {
+  // Always start a fresh sub-path; otherwise roundRect appends to the previous arc.
+  ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(x, y, w, h, r);
   } else {
-    ctx.beginPath();
     ctx.moveTo(x + r, y);
     ctx.lineTo(x + w - r, y);
     ctx.quadraticCurveTo(x + w, y, x + w, y + r);
@@ -73,12 +78,14 @@ export function renderDiagramToCanvas({
   strikeMode = false,
   spin = { x: 0, y: 0 },
   strike = -0.5,
+  widgetBalls = DEFAULT_WIDGET_BALLS,
   showHeader = false,
   titleText = 'Billiard Sketcher — Diagrama 3 Bandas',
   subtitleText = '',
   showWatermark = true,
   watermarkText = 'Billiard Sketcher • 3-Bandas HD',
   showStrikeWidget = null, // null defaults to strikeMode state
+  simulation = null, // optional { result, time, stale } — only the movie export passes it
 }) {
   if (!canvas) return;
 
@@ -374,7 +381,9 @@ export function renderDiagramToCanvas({
   });
 
   // 7. Balls
-  const ballKeys = ['white', 'yellow', 'red'];
+  // Hidden while a fresh simulation is shown (same rule as TableCanvas showSimBalls).
+  const showDiagramBalls = !(simulation?.result && !simulation.stale);
+  const ballKeys = showDiagramBalls ? ['white', 'yellow', 'red'] : [];
   ballKeys.forEach((key) => {
     const b = balls[key];
     if (!b) return;
@@ -421,6 +430,16 @@ export function renderDiagramToCanvas({
     }
   });
 
+  // 7.2 Simulation overlay (movie export only)
+  if (simulation && simulation.result) {
+    drawSimulationOverlay(ctx, {
+      toPx: (p) => normToPx(p.x, p.y),
+      result: simulation.result,
+      time: simulation.time,
+      stale: !!simulation.stale,
+      ballRadiusPx: ballRadius,
+    });
+  }
   // 8. Strike & Spin Widget (Toma y Efecto)
   if (includeStrike) {
     const cardW = Math.min(260 * scale, playWidth * 0.34);
@@ -488,30 +507,28 @@ export function renderDiagramToCanvas({
     ctx.lineTo(cx, stageTop + stageH - 12 * scale);
     ctx.stroke();
 
-    const drawWidgetBall = (bx2, by2, grad0, grad1, grad2, borderCol, label, labelCol) => {
+    const drawWidgetBall = (bx2, by2, st) => {
       ctx.globalAlpha = 0.6;
       const g = ctx.createRadialGradient(bx2 - ballR * 0.3, by2 - ballR * 0.3, ballR * 0.1, bx2, by2, ballR);
-      g.addColorStop(0, grad0);
-      g.addColorStop(0.58, grad1);
-      g.addColorStop(1, grad2);
+      g.addColorStop(0, st.fill[0]);
+      g.addColorStop(0.58, st.fill[1]);
+      g.addColorStop(1, st.fill[2]);
       ctx.beginPath();
       ctx.arc(bx2, by2, ballR, 0, Math.PI * 2);
       ctx.fillStyle = g;
       ctx.fill();
       ctx.lineWidth = Math.max(1, scale);
-      ctx.strokeStyle = borderCol;
+      ctx.strokeStyle = st.edge;
       ctx.stroke();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = labelCol;
+      ctx.fillStyle = st.text;
       ctx.font = `700 ${Math.round(ballR * 0.55)}px Inter, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, bx2, by2);
+      ctx.fillText(st.label, bx2, by2);
     };
-
-    drawWidgetBall(cx + shiftX, cy, '#fde68a', '#f5c518', '#c98a04', 'rgba(202,138,4,0.85)', '2', '#78350f');
-    drawWidgetBall(cx, cy, '#ffffff', '#dfe6ee', '#9aa7b6', 'rgba(203,213,225,0.75)', '1', '#475569');
-
+    if (widgetBalls.object) drawWidgetBall(cx + shiftX, cy, BALL_STYLE[widgetBalls.object]);
+    drawWidgetBall(cx, cy, BALL_STYLE[widgetBalls.reference] ?? BALL_STYLE.white);
     const mkX = cx + spin.x * ballR * 0.8;
     const mkY = cy - spin.y * ballR * 0.8;
     ctx.beginPath();
@@ -567,6 +584,7 @@ export async function generateHDDiagramBlob(diagramData, options = {}) {
     strikeMode: diagramData.strike?.strikeMode ?? false,
     spin: diagramData.strike?.spin ?? { x: 0, y: 0 },
     strike: diagramData.strike?.strike ?? -0.5,
+    widgetBalls: options.widgetBalls ?? DEFAULT_WIDGET_BALLS,
     showHeader: options.showHeader ?? false,
     titleText: options.titleText ?? 'Billiard Sketcher — Diagrama 3 Bandas',
     subtitleText: options.subtitleText ?? '',
@@ -646,6 +664,7 @@ export function generateDiagramSVG(diagramData, options = {}) {
     showWatermark = true,
     watermarkText = 'Billiard Sketcher • 3-Bandas HD',
     showStrikeWidget = null,
+    widgetBalls = DEFAULT_WIDGET_BALLS,
   } = options;
 
   const clothColor  = diagramData.table?.clothColor  ?? '#0d5c3a';
@@ -951,40 +970,27 @@ export function generateDiagramSVG(diagramData, options = {}) {
     body += `<line x1="${cx}" y1="${stageTop + 12 * scale}" x2="${cx}" y2="${stageTop + stageH - 12 * scale}"
       stroke="rgba(255,255,255,0.14)" stroke-width="${Math.max(1, scale)}"/>`;
 
-    // Yellow ball (shifted by strike)
-    const ybx = cx + shiftX;
-    const yby = cy2;
-    const ygid = `${uid}_sw_yellow`;
-    defs += `
-      <radialGradient id="${ygid}" cx="${ybx - ballR*0.3}" cy="${yby - ballR*0.3}" r="${ballR}"
-        fx="${ybx - ballR*0.3}" fy="${yby - ballR*0.3}" gradientUnits="userSpaceOnUse">
-        <stop offset="0"    stop-color="#fde68a"/>
-        <stop offset="0.58" stop-color="#f5c518"/>
-        <stop offset="1"    stop-color="#c98a04"/>
+    // Object ball (shifted by strike); none when object is null
+    const svgBall = (name, bx, by, tag) => {
+      const st = BALL_STYLE[name] ?? BALL_STYLE.white;
+      const gid = `${uid}_sw_${tag}`;
+      defs += `
+      <radialGradient id="${gid}" cx="${bx - ballR*0.3}" cy="${by - ballR*0.3}" r="${ballR}"
+        fx="${bx - ballR*0.3}" fy="${by - ballR*0.3}" gradientUnits="userSpaceOnUse">
+        <stop offset="0"    stop-color="${st.fill[0]}"/>
+        <stop offset="0.58" stop-color="${st.fill[1]}"/>
+        <stop offset="1"    stop-color="${st.fill[2]}"/>
       </radialGradient>`;
-    body += `<circle cx="${ybx}" cy="${yby}" r="${ballR}"
-      fill="url(#${ygid})" fill-opacity="0.6"
-      stroke="rgba(202,138,4,0.85)" stroke-width="${Math.max(1, scale)}"/>`;
-    body += `<text x="${ybx}" y="${yby}" dominant-baseline="middle" text-anchor="middle"
+      body += `<circle cx="${bx}" cy="${by}" r="${ballR}"
+      fill="url(#${gid})" fill-opacity="0.6"
+      stroke="${st.edge}" stroke-width="${Math.max(1, scale)}"/>`;
+      body += `<text x="${bx}" y="${by}" dominant-baseline="middle" text-anchor="middle"
       font-family="Inter,sans-serif" font-size="${Math.round(ballR * 0.55)}" font-weight="700"
-      fill="#78350f">2</text>`;
-
-    // White ball
-    const wgid = `${uid}_sw_white`;
-    defs += `
-      <radialGradient id="${wgid}" cx="${cx - ballR*0.3}" cy="${cy2 - ballR*0.3}" r="${ballR}"
-        fx="${cx - ballR*0.3}" fy="${cy2 - ballR*0.3}" gradientUnits="userSpaceOnUse">
-        <stop offset="0"    stop-color="#ffffff"/>
-        <stop offset="0.58" stop-color="#dfe6ee"/>
-        <stop offset="1"    stop-color="#9aa7b6"/>
-      </radialGradient>`;
-    body += `<circle cx="${cx}" cy="${cy2}" r="${ballR}"
-      fill="url(#${wgid})" fill-opacity="0.6"
-      stroke="rgba(203,213,225,0.75)" stroke-width="${Math.max(1, scale)}"/>`;
-    body += `<text x="${cx}" y="${cy2}" dominant-baseline="middle" text-anchor="middle"
-      font-family="Inter,sans-serif" font-size="${Math.round(ballR * 0.55)}" font-weight="700"
-      fill="#475569">1</text>`;
-
+      fill="${st.text}">${st.label}</text>`;
+    };
+    if (widgetBalls.object) svgBall(widgetBalls.object, cx + shiftX, cy2, 'object');
+    // Reference (cue) ball
+    svgBall(widgetBalls.reference, cx, cy2, 'ref');
     // Spin marker
     const mkX = cx + spin.x * ballR * 0.8;
     const mkY = cy2 - spin.y * ballR * 0.8;

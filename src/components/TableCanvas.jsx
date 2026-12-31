@@ -1,12 +1,22 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useCallback, useSyncExternalStore } from 'react';
 import { renderDiagramToCanvas } from '../utils/hdRender';
 import StrikePanel from './StrikePanel';
+import { drawSimulationOverlay } from '../simulation/drawOverlay';
+import { BALL_STYLE } from '../simulation/widgetBalls';
+
+const DEFAULT_WIDGET_BALLS = { object: 'yellow', reference: 'white' };
+
+// Used when no playback store is given, so the hook call is always the same.
+const noopSubscribe = () => () => {};
+const ABSENT_PLAYBACK = Object.freeze({ time: 0 });
+const getAbsentPlayback = () => ABSENT_PLAYBACK;
 
 function drawRoundedRect(ctx, x, y, w, h, r = 0) {
+  // Always start a fresh sub-path; otherwise roundRect appends to the previous arc.
+  ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(x, y, w, h, r);
   } else {
-    ctx.beginPath();
     ctx.moveTo(x + r, y);
     ctx.lineTo(x + w - r, y);
     ctx.quadraticCurveTo(x + w, y, x + w, y + r);
@@ -77,11 +87,24 @@ export default function TableCanvas({
   onRegisterExportHandler,
   onRegisterCaptureHandler,
   onRegisterJsonHandler,
-  onLineStateChange
+  onLineStateChange,
+  simulation,
+  onBallsChange,
+  widgetBalls = DEFAULT_WIDGET_BALLS,
 }) {
   const canvasRef = useRef(null);
   const captureModeRef = useRef(false); // true only while baking a capture
   const [activeGuides, setActiveGuides] = useState([]);
+
+  // ── Simulation playback (optional) ───────────────────────────
+  const simStore = simulation?.store;
+  const playback = useSyncExternalStore(
+    simStore ? simStore.subscribe : noopSubscribe,
+    simStore ? simStore.getState : getAbsentPlayback,
+  );
+  const simResult = simulation?.result || null;
+  const simStale = !!simulation?.stale;
+  const simTime = playback?.time ?? 0;
 
   // ── Table Objects ────────────────────────────────────────────
   // Official UMB initial break positions (284 cm × 142 cm table):
@@ -345,6 +368,12 @@ export default function TableCanvas({
     setMousePreviewPoint(null);
   }, [currentLinePoints, activeTool]);
 
+  const addLine = useCallback((line) => {
+    if (!line) return;
+    setLines(prev => [...prev, line]);
+    setSelectedLineId(line.id);
+  }, []);
+
   const dropSelectedLine = useCallback(() => {
     if (selectedLineId) {
       setLines(prev => prev.filter(l => l.id !== selectedLineId));
@@ -363,13 +392,20 @@ export default function TableCanvas({
       onLineStateChange({
         isDrawingLine: !!(currentLinePoints && currentLinePoints.length >= 1),
         finishLine: finishCurrentLine,
+        addLine,
         selectedLineId,
         dropSelectedLine,
         updateSelectedLine,
         selectedLine: lines.find(l => l.id === selectedLineId) || null,
+        lines,
       });
     }
-  }, [currentLinePoints, selectedLineId, finishCurrentLine, dropSelectedLine, updateSelectedLine, onLineStateChange, lines]);
+  }, [currentLinePoints, selectedLineId, finishCurrentLine, addLine, dropSelectedLine, updateSelectedLine, onLineStateChange, lines]);
+
+  // ── Report balls to parent ───────────────────────────────────
+  useEffect(() => {
+    if (onBallsChange) onBallsChange(balls);
+  }, [balls, onBallsChange]);
 
   // ── Main Render Loop ─────────────────────────────────────────
   const drawCanvas = useCallback(() => {
@@ -775,8 +811,9 @@ export default function TableCanvas({
       ctx.restore();
     });
 
-    // 7. Balls
-    const ballKeys = ['white', 'yellow', 'red'];
+    // 7. Balls (the animated balls replace them while an up-to-date result is shown)
+    const showSimBalls = !!simResult && !simStale;
+    const ballKeys = showSimBalls ? [] : ['white', 'yellow', 'red'];
     ballKeys.forEach((key) => {
       const b = balls[key];
       const pt = normToPx(b.x, b.y);
@@ -822,6 +859,20 @@ export default function TableCanvas({
       }
 
     });
+
+    // 7.2 Simulation overlay (paths and animated balls)
+    if (simResult) {
+      drawSimulationOverlay(ctx, {
+        toPx: (p) => {
+          const q = normToPx(p.x, p.y);
+          return { x: q.x, y: q.y };
+        },
+        result: simResult,
+        time: simTime,
+        stale: simStale,
+        ballRadiusPx: ballRadius,
+      });
+    }
 
     // 8. Strike & Spin widget (Toma y Efecto) — baked onto the canvas at
     //    capture time so it appears in PNG exports and movie screenshots.
@@ -903,33 +954,30 @@ export default function TableCanvas({
       ctx.lineTo(cx, stageTop + stageH - 12);
       ctx.stroke();
 
-      const drawWidgetBall = (bx2, by2, grad0, grad1, grad2, borderCol, label, labelCol) => {
+      const drawWidgetBall = (bx2, by2, st) => {
         ctx.globalAlpha = 0.6;
         const g = ctx.createRadialGradient(bx2 - ballR * 0.3, by2 - ballR * 0.3, ballR * 0.1, bx2, by2, ballR);
-        g.addColorStop(0, grad0);
-        g.addColorStop(0.58, grad1);
-        g.addColorStop(1, grad2);
+        g.addColorStop(0, st.fill[0]);
+        g.addColorStop(0.58, st.fill[1]);
+        g.addColorStop(1, st.fill[2]);
         ctx.beginPath();
         ctx.arc(bx2, by2, ballR, 0, Math.PI * 2);
         ctx.fillStyle = g;
         ctx.fill();
         ctx.lineWidth = 1;
-        ctx.strokeStyle = borderCol;
+        ctx.strokeStyle = st.edge;
         ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.fillStyle = labelCol;
+        ctx.fillStyle = st.text;
         ctx.font = `700 ${Math.round(ballR * 0.55)}px Inter, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, bx2, by2);
+        ctx.fillText(st.label, bx2, by2);
       };
-
-      // Yellow "2" (object ball) — offset horizontally, drawn under
-      drawWidgetBall(cx + shiftX, cy, '#fde68a', '#f5c518', '#c98a04', 'rgba(202,138,4,0.85)', '2', '#78350f');
-
-      // White "1" (cue ball) — fixed center, on top, holds spin marker
-      drawWidgetBall(cx, cy, '#ffffff', '#dfe6ee', '#9aa7b6', 'rgba(203,213,225,0.75)', '1', '#475569');
-
+      // Object ball (default yellow "2") — offset horizontally, drawn under; none when object is null
+      if (widgetBalls.object) drawWidgetBall(cx + shiftX, cy, BALL_STYLE[widgetBalls.object]);
+      // Reference (cue) ball (default white "1") — fixed center, on top, holds spin marker
+      drawWidgetBall(cx, cy, BALL_STYLE[widgetBalls.reference] ?? BALL_STYLE.white);
       // Spin / tip contact marker on the white ball
       const mkX = cx + spin.x * ballR * 0.8;
       const mkY = cy - spin.y * ballR * 0.8;
@@ -981,7 +1029,7 @@ export default function TableCanvas({
   }, [dimensions, clothColor, showDiamonds, showDetailedPoints, showReferenceSpots, showAlignmentGuides, activeGuides, balls, lines, texts, points, pointRadius, pointColor, selectedPointId, selectedTextId,
     currentLinePoints, mousePreviewPoint,
     selectedLineId, activeTool, normToPx, draggingVertex,
-    strikeMode, spin, strike]);
+    strikeMode, spin, strike, widgetBalls, simResult, simStale, simTime]);
 
   useEffect(() => { drawCanvas(); }, [drawCanvas]);
 
@@ -1287,6 +1335,7 @@ export default function TableCanvas({
       strikeMode,
       spin,
       strike,
+      widgetBalls,
       showHeader: false,
       showWatermark: true,
       showStrikeWidget: strikeMode,
@@ -1299,7 +1348,7 @@ export default function TableCanvas({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  }, [lines, currentLinePoints, finishCurrentLine, activeTool, clothColor, showDiamonds, showDetailedPoints, showReferenceSpots, balls, points, texts, strikeMode, spin, strike]);
+  }, [lines, currentLinePoints, finishCurrentLine, activeTool, clothColor, showDiamonds, showDetailedPoints, showReferenceSpots, balls, points, texts, strikeMode, spin, strike, widgetBalls]);
 
   useEffect(() => {
     if (onRegisterExportHandler) onRegisterExportHandler(() => exportPNG);
@@ -1326,7 +1375,8 @@ export default function TableCanvas({
     const showWatermark = options.showWatermark ?? true;
     const watermarkText = options.watermarkText ?? 'Billiard Sketcher • 3-Bandas HD';
 
-    const hdCanvas = document.createElement('canvas');
+    // `options.canvas` + `options.simulation` are used only by the movie export.
+    const hdCanvas = options.canvas ?? document.createElement('canvas');
     renderDiagramToCanvas({
       canvas: hdCanvas,
       width: 1920,
@@ -1342,6 +1392,8 @@ export default function TableCanvas({
       strikeMode,
       spin,
       strike,
+      widgetBalls,
+      simulation: options.simulation ?? null,
       showHeader,
       titleText,
       showWatermark,
@@ -1349,13 +1401,14 @@ export default function TableCanvas({
       showStrikeWidget: strikeMode,
     });
 
+    if (options.canvas) return { canvas: hdCanvas, width: 1920, height: 1066 };
     const dataUrl = hdCanvas.toDataURL('image/png');
     return {
       dataUrl,
       width: 1920,
       height: 1066,
     };
-  }, [lines, currentLinePoints, finishCurrentLine, activeTool, clothColor, showDiamonds, showDetailedPoints, showReferenceSpots, balls, points, texts, strikeMode, spin, strike]);
+  }, [lines, currentLinePoints, finishCurrentLine, activeTool, clothColor, showDiamonds, showDetailedPoints, showReferenceSpots, balls, points, texts, strikeMode, spin, strike, widgetBalls]);
 
   useEffect(() => {
     if (onRegisterCaptureHandler) onRegisterCaptureHandler(() => captureFrame);
@@ -1457,6 +1510,7 @@ export default function TableCanvas({
             strike={strike}
             setStrike={setStrike}
             clothColor={clothColor}
+            widgetBalls={widgetBalls}
             onClose={() => setStrikeMode(false)}
           />
         )}

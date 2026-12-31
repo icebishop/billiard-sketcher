@@ -1,11 +1,14 @@
 import React, { useRef, useState, useCallback } from 'react';
 import { X, GripHorizontal } from 'lucide-react';
+import { BALL_STYLE } from '../simulation/widgetBalls';
+
+const DEFAULT_WIDGET_BALLS = { object: 'yellow', reference: 'white' };
 
 /* ═══════════════════════════════════════════════════════════════
    StrikePanel — "Toma y Efecto" floating widget
 
    A compact card that floats over the table (bottom-right by default)
-   showing two overlapping, semi-transparent balls:
+   showing (by default) two overlapping, semi-transparent balls:
      • Yellow "2" (object ball) — drag horizontally to set hit fullness (toma).
      • White "1" (cue ball) — fixed reference with red spin marker.
    Supports smooth pointer-capture drag & drop anywhere over the table.
@@ -17,7 +20,11 @@ export default function StrikePanel({
   setStrike,
   clothColor = '#0d5c3a',
   onClose,
+  widgetBalls = DEFAULT_WIDGET_BALLS, // { object: 'white'|'yellow'|'red'|null, reference }
 }) {
+  const objectStyle = widgetBalls.object ? BALL_STYLE[widgetBalls.object] : null;
+  const refStyle = BALL_STYLE[widgetBalls.reference] ?? BALL_STYLE.white;
+  const ballBg = (st) => `radial-gradient(circle at 35% 35%, ${st.fill[0]}, ${st.fill[1]} 58%, ${st.fill[2]} 100%)`;
   const ballRef = useRef(null);
   const [mode, setMode] = useState(null); // 'strike' | 'spin' | 'move' | null
 
@@ -44,11 +51,12 @@ export default function StrikePanel({
 
   /* ── Strike (toma): drag horizontally left↔right ── */
   const updateStrike = useCallback((clientX, card) => {
+    if (!objectStyle) return; // no object ball: no toma drag (stored strike untouched)
     const rect = card.getBoundingClientRect();
     const t = (clientX - rect.left) / rect.width;
     const v = Math.max(-1, Math.min(1, t * 2 - 1));
     setStrike(+v.toFixed(2));
-  }, [setStrike]);
+  }, [setStrike, objectStyle]);
 
   /* ── Smooth Pointer-Capture Drag Handle methods ── */
   const handleDragStart = (e) => {
@@ -194,17 +202,18 @@ export default function StrikePanel({
 
       {/* Balls stage — drag left/right anywhere here to set toma */}
       <div
-        onPointerDown={(e) => { setMode('strike'); updateStrike(e.clientX, e.currentTarget); }}
+        onPointerDown={(e) => { if (!objectStyle) return; setMode('strike'); updateStrike(e.clientX, e.currentTarget); }}
         style={{
           position: 'relative',
           height: CARD_H - 22,
-          cursor: 'ew-resize',
+          cursor: objectStyle ? 'ew-resize' : 'default',
         }}
       >
         {/* Center line */}
         <div style={{ position: 'absolute', left: '50%', top: 12, bottom: 12, width: 1, background: 'rgba(255,255,255,0.14)' }} />
 
-        {/* Yellow "2" (object ball) — moves left↔right across the white ball */}
+        {/* Object ball — moves left↔right across the cue ball; hidden when object is null */}
+        {objectStyle && (
         <div
           style={{
             position: 'absolute',
@@ -213,17 +222,18 @@ export default function StrikePanel({
             transform: `translate(calc(-50% + ${shiftX}px), -50%)`,
             width: BALL, height: BALL, borderRadius: '50%',
             opacity: 0.6,
-            background: 'radial-gradient(circle at 35% 35%, #fde68a, #f5c518 58%, #c98a04 100%)',
-            border: '1px solid rgba(202,138,4,0.85)',
+            background: ballBg(objectStyle),
+            border: `1px solid ${objectStyle.edge}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 13, fontWeight: 700, color: '#78350f',
+            fontSize: 13, fontWeight: 700, color: objectStyle.text,
             boxShadow: mode === 'strike' ? '0 0 0 2px rgba(56,189,248,0.55)' : 'none',
             pointerEvents: 'none',
             zIndex: 1,
           }}
         >
-          2
+          {objectStyle.label}
         </div>
+        )}
 
         {/* White "1" (cue ball) — fixed in center, holds the spin marker */}
         <div
@@ -236,15 +246,15 @@ export default function StrikePanel({
             transform: 'translate(-50%, -50%)',
             width: BALL, height: BALL, borderRadius: '50%',
             opacity: 0.6,
-            background: 'radial-gradient(circle at 35% 35%, #ffffff, #dfe6ee 58%, #9aa7b6 100%)',
-            border: '1px solid rgba(203,213,225,0.75)',
+            background: ballBg(refStyle),
+            border: `1px solid ${refStyle.edge}`,
             cursor: 'crosshair',
             boxShadow: mode === 'spin' ? '0 0 0 2px rgba(56,189,248,0.6)' : 'none',
             zIndex: 2,
           }}
         >
-          <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#475569', pointerEvents: 'none' }}>
-            1
+          <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: refStyle.text, pointerEvents: 'none' }}>
+            {refStyle.label}
           </span>
           {/* Spin / tip contact marker (on the white ball) */}
           <div

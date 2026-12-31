@@ -486,3 +486,21 @@ h1, h2, h3, h4, h5 { font-family: var(--font-head); }
   .app-sidebar { width: 236px; padding: 8px 8px 12px 0; }
   .table-canvas { padding: 6px 12px 8px; gap: 0; }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   SIMULATION PANEL — touch sizing and phone layout
+═══════════════════════════════════════════════════════════ */
+@media (max-width: 900px), (pointer: coarse) {
+  .sim-panel button:not(.sim-panel-header),
+  .sim-panel .sim-input,
+  .sim-panel .sim-range,
+  .sim-panel .sim-check { min-height: 44px; }
+  .sim-panel .sim-panel-header { min-height: 44px; }
+  .sim-panel .sim-range { margin: 0; }
+  .sim-panel .sim-check input { width: 22px; height: 22px; }
+  .sim-panel .sim-input { font-size: 16px; } /* avoids iOS zoom on focus */
+}
+@media (max-width: 900px) and (orientation: portrait) {
+  /* Full width in the stacked layout, whatever the grid column size. */
+  .app-sidebar > .sim-panel { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
+}
